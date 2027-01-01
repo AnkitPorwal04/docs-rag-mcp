@@ -70,10 +70,11 @@ public static partial class DocumentReader
         // 0.30.0 leaves citations, references and layout-only lines out of LaTeX passages.
         [".tex"] = 2,
         // Underlined Markdown headings now start a section, including in MDX and notebooks.
-        [".md"] = 2,
-        [".markdown"] = 2,
-        [".mdx"] = 2,
-        [".ipynb"] = 2,
+        // HTML comments outside code examples are no longer indexed.
+        [".md"] = 3,
+        [".markdown"] = 3,
+        [".mdx"] = 3,
+        [".ipynb"] = 3,
         // Preserve soft line breaks in PowerPoint paragraphs, including titles and speaker notes.
         // Word, PowerPoint and OpenDocument tables keep line breaks within cells on the same row.
         [".pptx"] = 3,
@@ -226,6 +227,12 @@ public static partial class DocumentReader
         var current = new StringBuilder();
         var lines = markdown.ReplaceLineEndings("\n").Split('\n');
         var start = FindFrontMatterEnd(lines, out var heading);
+        if (markdown.Contains("<!--", StringComparison.Ordinal))
+        {
+            // Remove comments before detecting headings, including headings hidden in a comment.
+            lines = RemoveMarkdownComments(lines, start);
+        }
+
         string? fence = null;
         var setextHeading = false;
         var underline = -1;
@@ -294,6 +301,123 @@ public static partial class DocumentReader
             }
         }
     }
+
+    // Keep the original lines for ordinary Markdown and code examples. Only comment-only
+    // lines disappear, so existing paragraph breaks and visible text remain intact.
+    private static string[] RemoveMarkdownComments(string[] lines, int start)
+    {
+        var clean = new List<string>(lines[..start]);
+        var inComment = false;
+        string? fence = null;
+        (int Line, int Column) codeEnd = (-1, -1);
+        for (var i = start; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var trimmed = line.TrimStart();
+            if (fence is not null)
+            {
+                if (trimmed.StartsWith(fence, StringComparison.Ordinal)
+                    && trimmed.TrimEnd().AsSpan().Trim(fence[0]).IsEmpty)
+                {
+                    fence = null;
+                }
+
+                clean.Add(line);
+                continue;
+            }
+
+            if (!inComment && codeEnd.Line < i && IsMarkdownFence(trimmed))
+            {
+                var length = trimmed.Length - trimmed.AsSpan().TrimStart(trimmed[0]).Length;
+                fence = trimmed[..length];
+                clean.Add(line);
+                continue;
+            }
+
+            var visible = new StringBuilder(line.Length);
+            var removed = inComment;
+            for (var j = 0; j < line.Length;)
+            {
+                if (inComment)
+                {
+                    var end = line.IndexOf("-->", j, StringComparison.Ordinal);
+                    if (end < 0) break;
+                    inComment = false;
+                    j = end + 3;
+                    continue;
+                }
+
+                if (codeEnd.Line >= i)
+                {
+                    var end = codeEnd.Line == i ? codeEnd.Column : line.Length;
+                    visible.Append(line.AsSpan(j, end - j));
+                    j = end;
+                    if (codeEnd.Line == i) codeEnd = (-1, -1);
+                    continue;
+                }
+
+                var rest = line.AsSpan(j);
+                if (rest.StartsWith("<!--", StringComparison.Ordinal))
+                {
+                    removed = inComment = true;
+                    j += 4;
+                    continue;
+                }
+
+                // Escaped punctuation is literal, not a comment or code delimiter.
+                if (rest.Length > 1 && rest[0] == '\\' && rest[1] is '<' or '`' or '\\')
+                {
+                    visible.Append(rest[..2]);
+                    j += 2;
+                    continue;
+                }
+
+                if (rest[0] == '`')
+                {
+                    var count = rest.Length - rest.TrimStart('`').Length;
+                    codeEnd = FindMarkdownCodeEnd(lines, i, j + count, count);
+                    visible.Append(rest[..count]);
+                    j += count;
+                    continue;
+                }
+
+                visible.Append(rest[0]);
+                j++;
+            }
+
+            var text = visible.ToString();
+            if (!removed || !string.IsNullOrWhiteSpace(text)) clean.Add(text);
+        }
+
+        return clean.ToArray();
+    }
+
+    // Inline code closes with the same number of backticks. An unmatched run is literal;
+    // don't let it protect a later HTML comment. A code span may cross a soft line break,
+    // but not a blank line or a new fenced block.
+    private static (int Line, int Column) FindMarkdownCodeEnd(string[] lines, int line, int column, int count)
+    {
+        for (var i = line; i < lines.Length; i++, column = 0)
+        {
+            var text = lines[i];
+            if (i != line && (string.IsNullOrWhiteSpace(text) || IsMarkdownFence(text.TrimStart())
+                || TryParseHeading(text.TrimStart(), out _))) break;
+            for (var j = column; j < text.Length;)
+            {
+                j = text.IndexOf('`', j);
+                if (j < 0) break;
+                var rest = text.AsSpan(j);
+                var length = rest.Length - rest.TrimStart('`').Length;
+                j += length;
+                if (length == count) return (i, j);
+            }
+        }
+
+        return (-1, -1);
+    }
+
+    private static bool IsMarkdownFence(string trimmed) =>
+        trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal);
 
     /// <summary>Splits Org notes at the first three heading levels, outside source and example blocks.</summary>
     public static IReadOnlyList<DocumentPart> SplitOrg(string org)

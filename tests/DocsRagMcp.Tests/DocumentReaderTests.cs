@@ -118,6 +118,87 @@ public class DocumentReaderTests
     }
 
     [Fact]
+    public void Markdown_comments_do_not_appear_in_passages_or_create_headings()
+    {
+        var parts = DocumentReader.SplitMarkdown("""
+            # Setup
+
+            <!-- TODO: rewrite this section -->
+            Install the app.
+            <!--
+            # Hidden heading
+            ```
+            hidden example
+            -->
+            Continue.
+            ## Finish <!-- internal -->
+            Done.
+            """);
+
+        Assert.Collection(parts,
+            part =>
+            {
+                Assert.Equal("Setup", part.Location);
+                Assert.Equal("# Setup\n\nInstall the app.\nContinue.", part.Text);
+            },
+            part =>
+            {
+                Assert.Equal("Finish", part.Location);
+                Assert.Equal("## Finish \nDone.", part.Text);
+            });
+    }
+
+    [Fact]
+    public void Markdown_comments_on_the_same_line_keep_visible_text_and_remove_multiple_comments()
+    {
+        var part = Assert.Single(DocumentReader.SplitMarkdown("A<!-- hidden -->B <!-- ignored -->C."));
+        Assert.Equal("AB C.", part.Text);
+    }
+
+    [Theory]
+    [InlineData("```html", "```")]
+    [InlineData("~~~html", "~~~")]
+    [InlineData("````html", "````")]
+    public void Markdown_comments_in_fenced_examples_are_kept(string opening, string closing)
+    {
+        var part = Assert.Single(DocumentReader.SplitMarkdown(
+            $"# Example\n{opening}\n<!-- literal example -->\n{closing}\n<!-- editor only -->\nDone."));
+        Assert.Equal($"# Example\n{opening}\n<!-- literal example -->\n{closing}\nDone.", part.Text);
+    }
+
+    [Theory]
+    [InlineData("Use `<!-- example -->` and <!-- hidden -->continue.", "Use `<!-- example -->` and continue.")]
+    [InlineData("Use `` `<!-- example -->` `` and <!-- hidden -->continue.", "Use `` `<!-- example -->` `` and continue.")]
+    [InlineData("Use `code\n<!-- example -->` and <!-- hidden -->continue.", "Use `code\n<!-- example -->` and continue.")]
+    [InlineData("An unmatched ` tick <!-- hidden -->stays.", "An unmatched ` tick stays.")]
+    [InlineData("Escaped \\<!-- literal --> and <!-- hidden -->text.", "Escaped \\<!-- literal --> and text.")]
+    public void Markdown_comments_in_inline_code_or_escaped_literals_are_kept(string input, string expected)
+    {
+        Assert.Equal(expected, Assert.Single(DocumentReader.SplitMarkdown(input)).Text);
+    }
+
+    [Fact]
+    public void Markdown_comments_only_are_not_passages()
+    {
+        Assert.Empty(DocumentReader.SplitMarkdown("<!-- hidden -->\n<!-- another\ncomment -->"));
+        Assert.Empty(DocumentReader.SplitMarkdown("# Intro\n<!-- hidden -->"));
+    }
+
+    [Fact]
+    public void Markdown_comments_are_removed_from_mdx_and_notebook_markdown()
+    {
+        var mdx = Assert.Single(DocumentReader.SplitMdx("# Guide\n<!-- hidden -->\nUse it."));
+        Assert.Equal("# Guide\nUse it.", mdx.Text);
+        using var folder = new TempFolder();
+        var path = folder.Write("guide.ipynb", """
+            {"cells":[{"cell_type":"markdown","source":["# Guide\n","<!-- hidden -->\n","Use it."]},{"cell_type":"code","source":["print('<!-- literal -->')"]}]}
+            """);
+        var notebook = Assert.Single(DocumentReader.Read(path));
+        Assert.DoesNotContain("hidden", notebook.Text);
+        Assert.Contains("print('<!-- literal -->')", notebook.Text);
+    }
+
+    [Fact]
     public void Heading_with_no_text_of_its_own_is_skipped()
     {
         var part = Assert.Single(DocumentReader.SplitMarkdown("# Guide\n## Part one\nSome text."));
