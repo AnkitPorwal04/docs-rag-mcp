@@ -49,7 +49,7 @@ public static partial class DocumentReader
             foreach (var row in data.Descendants(s + "row"))
             {
                 var cells = row.Elements(s + "c")
-                    .Select(cell => CellText(cell).Trim())
+                    .Select(cell => CellText(cell).ReplaceLineEndings(" ").Trim())
                     .Where(text => text.Length > 0)
                     .ToList();
                 if (cells.Count == 0) continue;

@@ -80,6 +80,8 @@ public static partial class DocumentReader
         [".docx"] = 2,
         [".odt"] = 2,
         [".odp"] = 2,
+        // Excel tables keep line breaks within cells on the same row, too.
+        [".xlsx"] = 2,
     };
 
     /// <summary>The version of the reader for this file's format, 1 unless it changed since.</summary>

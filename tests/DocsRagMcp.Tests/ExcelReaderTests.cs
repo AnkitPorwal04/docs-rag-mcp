@@ -40,7 +40,7 @@ public sealed class ExcelReaderTests
             Add("xl/sharedStrings.xml", """
                 <sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
                   <si><t>Widget</t></si>
-                  <si><r><t>Two</t></r><r><t> pack</t></r></si>
+                  <si><r><t>Two</t></r><r><t>&#13;&#10;pack</t></r></si>
                   <si><t>Phonetic</t><rPh><t>ふりがな</t></rPh></si>
                 </sst>
                 """);
@@ -56,7 +56,7 @@ public sealed class ExcelReaderTests
                     </row>
                     <row r="2">
                       <c r="A2"><v></v></c>
-                      <c r="B2" t="inlineStr"><is><r><t>Inline</t></r><r><t> runs</t></r></is></c>
+                      <c r="B2" t="inlineStr"><is><r><t>Inline</t></r><r><t>&#10;runs</t></r></is></c>
                       <c r="C2" t="s"><v>2</v></c>
                     </row>
                     <row r="3"/>
@@ -87,6 +87,18 @@ public sealed class ExcelReaderTests
         Assert.Equal("Widget | Two pack | 5 € | 42 | 1\nInline runs | Phonetic", parts[0].Text);
         Assert.Equal("Sheet: Notes", parts[1].Location);
         Assert.Equal("Widget", parts[1].Text);
+    }
+
+    [Fact]
+    public void Header_and_rows_keep_cell_line_breaks_on_one_line()
+    {
+        using var folder = new TempFolder();
+        var path = folder.Combine("wrapped.xlsx");
+        Workbook.Write(path, "Notes", [["Region", "Delivery\nnotes", "Units"], ["North", "Line one\nline two", "42"], ["South", "\n\n", "18"]]);
+
+        var part = Assert.Single(DocumentReader.Read(path));
+        Assert.Equal("Region | Delivery notes | Units\nNorth | Line one line two | 42\nSouth | 18", part.Text);
+        Assert.Equal("Region | Delivery notes | Units", part.RepeatedHeader);
     }
 
     [Fact]

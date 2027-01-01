@@ -150,7 +150,7 @@ public sealed class DocumentIndexerTests : IDisposable
     public async Task Every_chunk_of_a_long_sheet_starts_with_its_column_names()
     {
         Workbook.Write(_server.Docs.Combine("prices.xlsx"), "Prices",
-            [["Plan", "Region", "Price per seat"], .. Enumerable.Range(1, 200).Select(i => new[] { $"Plan {i}", $"Region {i}", $"{i}" })]);
+            [["Plan", "Region", "Price per\nseat"], .. Enumerable.Range(1, 200).Select(i => new[] { $"Plan {i}", $"Region {i}", $"{i}" })]);
 
         await _server.Indexer.IndexFolderAsync(_server.Docs.Path);
 
@@ -237,6 +237,8 @@ public sealed class DocumentIndexerTests : IDisposable
     [InlineData("deck.odp", 2)]
     [InlineData("deck.pptx", 3)]
     [InlineData("DECK.PPTX", 3)]
+    [InlineData("book.xlsx", 2)]
+    [InlineData("BOOK.XLSX", 2)]
     public void Reader_versions_start_at_1(string file, int version) =>
         Assert.Equal(version, DocsRagMcp.Ingestion.DocumentReader.ReaderVersion(file));
 
